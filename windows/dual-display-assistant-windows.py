@@ -143,6 +143,10 @@ class GUID(ctypes.Structure):
                 ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
 
 
+TRAY_GUID = GUID(0x8F3C2A10, 0x4B6D, 0x4E21,
+                 (ctypes.c_ubyte * 8)(0x9A, 0x3F, 0x7C, 0x2E, 0x5D, 0x8B, 0x1A, 0x60))
+
+
 class NOTIFYICONDATAW(ctypes.Structure):
     _fields_ = [
         ("cbSize", wintypes.DWORD),
@@ -522,11 +526,14 @@ class Tray:
         nid.cbSize = ctypes.sizeof(nid)
         nid.hwnd = self.hwnd
         nid.uID = 1
-        nid.uFlags = 0x01 | 0x02 | 0x04  # NIF_MESSAGE | NIF_ICON | NIF_TIP
+        nid.uFlags = 0x01 | 0x02 | 0x04 | 0x20  # NIF_MESSAGE | ICON | TIP | GUID
         nid.uCallbackMessage = self.WM_TRAY
         nid.hIcon = user32.LoadImageW(None, ICON_FILE, 1, 16, 16, 0x10) or \
             user32.LoadIconW(None, ctypes.c_wchar_p(32512))
         nid.szTip = APP_NAME
+        nid.guidItem = TRAY_GUID
+        # 用固定 GUID 先清掉上次异常退出可能残留的图标，再添加当前图标。
+        shell32.Shell_NotifyIconW(0x02, ctypes.byref(nid))  # NIM_DELETE
         shell32.Shell_NotifyIconW(0x00, ctypes.byref(nid))  # NIM_ADD
         self.nid = nid
         self.app.root.after(50, self.poll)
