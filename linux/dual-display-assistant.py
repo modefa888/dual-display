@@ -884,13 +884,20 @@ class TrayIcon:
         self.conn.register_object(MENU_PATH, mnode.lookup_interface("com.canonical.dbusmenu"),
                                   self._menu_call, self._menu_get, None)
 
-        self.owner_id = Gio.bus_own_name_on_connection(
-            self.conn, TRAY_BUS, Gio.BusNameOwnerFlags.NONE, None, None)
+        self.owner_id = None
         self._register_with_watcher()
 
     # -------- 注册
     def _register_with_watcher(self):
-        for target in (TRAY_BUS, TRAY_PATH):
+        # 始终用「会话总线唯一名 + 路径」注册，避免曾用固定 bus name 注册
+        # 在重启后留下第二个托盘图标。
+        # SNI 规范：传对象路径时 watcher 会自动用发送方的唯一总线名，
+        # 不能直接把 ":1.x/StatusNotifierItem" 当服务名传。
+        targets = [TRAY_PATH, TRAY_BUS]
+        for target in targets:
+            if target == TRAY_BUS and self.owner_id is None:
+                self.owner_id = Gio.bus_own_name_on_connection(
+                    self.conn, TRAY_BUS, Gio.BusNameOwnerFlags.NONE, None, None)
             try:
                 self.conn.call_sync(
                     "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
@@ -1078,7 +1085,8 @@ class TrayIcon:
         try:
             self.conn.emit_signal(None, TRAY_PATH, "org.kde.StatusNotifierItem", "NewStatus",
                                   GLib.Variant("(s)", ("Passive",)))
-            Gio.bus_unown_name(self.owner_id)
+            if self.owner_id is not None:
+                Gio.bus_unown_name(self.owner_id)
         except (GLib.Error, TypeError):
             pass
 
