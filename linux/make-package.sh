@@ -6,8 +6,8 @@
 #  产物：  dist/dual-display-assistant-<版本>.run
 #
 #  拿到 .run 文件的人只需：
-#        chmod +x dual-display-assistant-1.2.0.run
-#        ./dual-display-assistant-1.2.0.run
+#        chmod +x dual-display-assistant-1.3.0.run
+#        ./dual-display-assistant-1.3.0.run
 #  即可完成安装（内部就是调用 install.sh，参数原样透传）。
 # =============================================================================
 set -euo pipefail
@@ -28,10 +28,11 @@ trap 'rm -rf "$STAGE"' EXIT
 
 echo "==> 打包 $PKG_NAME $VERSION"
 
-for f in "$APP_ID.py" install.sh README.md; do
+for f in "$APP_ID.py" install.sh; do
     [ -f "$f" ] || { echo "缺少文件：$f" >&2; exit 1; }
     cp "$f" "$STAGE/"
 done
+cp "../README.md" "$STAGE/README.md"
 chmod +x "$STAGE/install.sh" "$STAGE/$APP_ID.py"
 
 # 生成自解压头
@@ -40,9 +41,9 @@ cat > "$STAGE/_header.sh" <<'HEADER'
 # ============================================================
 #  双屏助手 —— 自解压安装包
 #  用法： ./dual-display-assistant-<版本>.run [install.sh 的参数]
-#  例：   ./dual-display-assistant-1.2.0.run --check
-#         ./dual-display-assistant-1.2.0.run --autostart --start
-#         ./dual-display-assistant-1.2.0.run --uninstall
+#  例：   ./dual-display-assistant-1.3.0.run --check
+#         ./dual-display-assistant-1.3.0.run --autostart --start
+#         ./dual-display-assistant-1.3.0.run --uninstall
 # ============================================================
 set -e
 SELF="$0"

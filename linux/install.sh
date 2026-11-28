@@ -15,7 +15,7 @@ set -euo pipefail
 
 APP_NAME="双屏助手"
 APP_ID="dual-display-assistant"
-VERSION="1.2.0"
+VERSION="1.3.0"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$SCRIPT_DIR/dual-display-assistant.py"

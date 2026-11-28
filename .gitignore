@@ -3,3 +3,8 @@ __pycache__/
 *.pyo
 .DS_Store
 Thumbs.db
+
+# 应用运行时的测试截图
+截图_*.png
+# 打包产物
+linux/dist/

@@ -15,6 +15,7 @@
 | **5 种显示布局** | 复制（镜像）、扩展（左右/上下）、仅外接屏、仅笔记本屏 |
 | **一键场景** | 复制+内屏息屏、双屏扩展、仅外接屏、仅笔记本屏（外屏断电）、恢复正常；切换后有 12 秒确认，超时自动还原 |
 | **两屏独立亮度** | 内屏硬件背光 0–100%（0% = 息屏但仍在输出）；外接屏软件调光 10–100% |
+| **多屏实时画面** | 同屏查看各显示器当前画面，支持 1/2/5 帧每秒刷新、暂停与手动截取；窗口隐藏到托盘时自动停止 |
 | **面板规格** | 型号、厂商、序列号、生产年月、面板尺寸/英寸、PPI、EDID 版本、接口、当前模式 |
 | **常驻托盘** | 关闭窗口后继续后台运行，托盘图标可唤起窗口 |
 | **守护进程** | systemd 用户服务随登录自动启动，异常退出或休眠唤醒后自动拉起；用户主动退出后本次登录不再拉起 |
@@ -87,17 +88,17 @@ Linux 下没有 `.exe`，等价物是**自解压安装包**（单文件、含全
 ```bash
 cd linux
 ./make-package.sh
-# 产物： linux/dist/dual-display-assistant-1.2.0.run
+# 产物： linux/dist/dual-display-assistant-1.3.0.run
 ```
 
 对方拿到这个 `.run` 文件后：
 
 ```bash
 chmod +x dual-display-assistant-1.2.0.run
-./dual-display-assistant-1.2.0.run                 # 直接安装
-./dual-display-assistant-1.2.0.run --check         # 只检查依赖
-./dual-display-assistant-1.2.0.run --autostart     # 安装并开启登录自启
-./dual-display-assistant-1.2.0.run --uninstall     # 卸载
+./dual-display-assistant-1.3.0.run                 # 直接安装
+./dual-display-assistant-1.3.0.run --check         # 只检查依赖
+./dual-display-assistant-1.3.0.run --autostart     # 安装并开启登录自启
+./dual-display-assistant-1.3.0.run --uninstall     # 卸载
 ```
 
 包内自带 `install.sh`，所有参数原样透传；解压目录在退出时自动清理。
@@ -155,7 +156,15 @@ chmod +x dual-display-assistant-1.2.0.run
 | 像素密度 | 对角线英寸 + 当前分辨率计算 PPI |
 | 接口 / EDID 版本 | 输出名 + EDID 版本字节 |
 
-### 5. 操作记录
+### 5. 实时画面
+每块已启用且已连接的屏幕显示一张实时缩略图，可直接看到各屏当前画面（复制模式下两屏画面相同，扩展模式下分别是各自区域的画面）。
+
+- 「实时刷新」开关：默认开启，窗口隐藏到托盘后自动暂停，重新打开窗口继续
+- 「刷新频率」：可选每秒 1 / 2 / 5 帧，默认每秒 2 帧
+- 「立即截取」：暂停状态下也能手动抓一次当前画面
+- 屏幕断电、未连接或捕获失败时显示提示，不会中断刷新
+
+### 6. 操作记录
 底部实时日志，所有操作与错误都会写在这里。
 
 ---
@@ -264,7 +273,7 @@ dual-display/
 │   ├── make-package.sh             生成单文件自解压安装包
 │   ├── preview.png                 界面截图
 │   └── dist/
-│       └── dual-display-assistant-1.2.0.run
+│       └── dual-display-assistant-1.3.0.run
 └── windows/                    Windows 版（独立实现）
     ├── dual-display-assistant-windows.py
     ├── icon.svg / icon.ico     与 Linux 版一致的图标
@@ -288,6 +297,7 @@ dual-display/
 | 1.0 | 复制/扩展/仅外接 + 内屏背光调节 |
 | 1.1 | 增加 SNI 托盘图标与后台运行 |
 | 1.2 | 界面重构美化；两屏独立亮度；面板规格（EDID）；一键安装脚本；修复面板文字对比度 |
+| 1.3 | 新增多屏实时画面模块（实时刷新 / 频率切换 / 手动截取，托盘隐藏时自动暂停） |
 
 ---
 

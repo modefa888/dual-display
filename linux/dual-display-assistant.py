@@ -6,7 +6,8 @@
   1. 状态面板：自动识别笔记本内屏 / 外接屏，显示分辨率、位置、启用状态、内屏亮度
   2. 一键场景：复制+内屏息屏 / 双屏扩展 / 仅外接屏 / 恢复正常
   3. 详细设置：五种显示布局、分辨率选择、内屏亮度滑块与快捷档位
-  4. 开机自动应用、安装到应用菜单
+  4. 实时画面：多屏实时缩略图，可调刷新频率、暂停与手动截取
+  5. 开机自动应用、安装到应用菜单
 
 命令行
   dual-display-assistant           打开图形界面
@@ -28,9 +29,10 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 APP_NAME = "双屏助手"
 APP_ID = "org.local.DualDisplayAssistant"
@@ -69,6 +71,15 @@ MODE_LABELS = [
     ("laptop-only", "仅笔记本屏", "外接屏断电关闭"),
 ]
 
+# 实时画面：刷新档位（ID, 显示名, 间隔毫秒）
+PREVIEW_RATES = [
+    ("1", "每秒 1 帧", 1000),
+    ("2", "每秒 2 帧", 500),
+    ("5", "每秒 5 帧", 200),
+]
+PREVIEW_TILE_W = 360
+PREVIEW_TILE_H_MAX = 215
+
 CSS = b"""
 .card        { background-color: alpha(@theme_fg_color, 0.055); border-radius: 14px; padding: 14px 16px; }
 .card-off    { background-color: alpha(@theme_fg_color, 0.03); border-radius: 14px; padding: 14px 16px;
@@ -88,6 +99,9 @@ button.scene { border-radius: 12px; }
 .logview,
 .logview text { background-color: transparent; color: @theme_fg_color; }
 .section-title { font-size: 14px; font-weight: bold; }
+.preview-frame { background-color: alpha(@theme_fg_color, 0.05); border-radius: 10px; padding: 6px; }
+.preview-image { background-color: #000; border-radius: 6px; }
+.preview-meta  { font-size: 11px; color: alpha(@theme_fg_color, 0.75); }
 """
 
 SCENES = [
@@ -1110,7 +1124,14 @@ class DisplayAssistant(Gtk.ApplicationWindow):
         self._last_ext_connected = None
         self._display_bus = None
         self._display_sig = None
+        self._preview_sig = None
+        self._preview_live = True
+        self._preview_tiles = {}
+        self._preview_key = None
         self.connect("delete-event", self._on_delete)
+        self.connect("show", self._on_window_show)
+        self.connect("hide", self._on_window_hide)
+        self.connect("destroy", self._on_window_destroy)
         self._watch_display_bus()
 
         header = Gtk.HeaderBar()
@@ -1132,6 +1153,7 @@ class DisplayAssistant(Gtk.ApplicationWindow):
 
         outer.add(self._build_monitors_section())
         outer.add(self._build_scenes_section())
+        outer.add(self._build_preview_section())
 
         columns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         columns.set_homogeneous(True)
@@ -1416,6 +1438,167 @@ class DisplayAssistant(Gtk.ApplicationWindow):
         sec.add(sw)
         return sec
 
+    # ---------------- 实时画面
+    def _build_preview_section(self):
+        sec = self._section("📺 实时画面", "实时查看每块屏幕正在显示的内容")
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        live_lbl = Gtk.Label(label="实时刷新", xalign=0)
+        live_lbl.get_style_context().add_class("h2")
+        controls.pack_start(live_lbl, False, False, 0)
+        self.preview_switch = Gtk.Switch()
+        self.preview_switch.set_active(True)
+        self.preview_switch.connect("state-set", self._on_preview_toggle)
+        controls.pack_start(self.preview_switch, False, False, 0)
+
+        rate_lbl = Gtk.Label(label="刷新频率", xalign=0)
+        rate_lbl.get_style_context().add_class("h2")
+        controls.pack_start(rate_lbl, False, False, 0)
+        self.preview_rate = Gtk.ComboBoxText()
+        for rid, label, _ms in PREVIEW_RATES:
+            self.preview_rate.append(rid, label)
+        self.preview_rate.set_active_id("2")
+        self.preview_rate.connect("changed", self._on_preview_rate)
+        controls.pack_start(self.preview_rate, False, False, 0)
+
+        snap = Gtk.Button(label="立即截取")
+        snap.connect("clicked", self._on_preview_snap)
+        controls.pack_end(snap, False, False, 0)
+        sec.add(controls)
+
+        self.preview_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        sec.add(self.preview_box)
+
+        hint = Gtk.Label(
+            label="复制模式下两屏画面相同；扩展模式分别显示各自区域。暂停后仍可点「立即截取」查看一次。",
+            xalign=0)
+        hint.get_style_context().add_class("muted")
+        hint.set_line_wrap(True)
+        sec.add(hint)
+        return sec
+
+    def _preview_monitors(self):
+        return [m for m in self._mons
+                if m.connected and m.enabled and m.width > 0 and m.height > 0]
+
+    def _preview_size(self, mon):
+        w = PREVIEW_TILE_W
+        h = int(round(w * mon.height / mon.width)) if mon.width else 203
+        return w, max(120, min(h, PREVIEW_TILE_H_MAX))
+
+    def _sync_preview_tiles(self):
+        mons = self._preview_monitors()
+        key = tuple((m.name, m.width, m.height, m.x, m.y) for m in mons)
+        if key == self._preview_key:
+            for tile in self._preview_tiles.values():
+                self._render_preview_tile(tile)
+            return
+        self._preview_key = key
+        for child in list(self.preview_box.get_children()):
+            self.preview_box.remove(child)
+        self._preview_tiles = {}
+        if not mons:
+            lbl = Gtk.Label(label="当前没有可预览的屏幕（可能已断电或未连接）", xalign=0)
+            lbl.get_style_context().add_class("muted")
+            self.preview_box.pack_start(lbl, True, True, 0)
+            self.preview_box.show_all()
+            return
+        for mon in mons:
+            frame = Gtk.Frame()
+            frame.get_style_context().add_class("preview-frame")
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            img = Gtk.Image()
+            w, h = self._preview_size(mon)
+            img.set_size_request(w, h)
+            img.set_halign(Gtk.Align.CENTER)
+            img.get_style_context().add_class("preview-image")
+            meta = Gtk.Label(label="%s · %d×%d · (%d, %d)" % (
+                mon.name, mon.width, mon.height, mon.x, mon.y), xalign=0)
+            meta.get_style_context().add_class("preview-meta")
+            meta.set_ellipsize(Pango.EllipsizeMode.END)
+            body.pack_start(img, False, False, 0)
+            body.pack_start(meta, False, False, 0)
+            frame.add(body)
+            self.preview_box.pack_start(frame, True, True, 0)
+            tile = {"image": img, "meta": meta, "mon": mon, "size": (w, h)}
+            self._preview_tiles[mon.name] = tile
+            self._render_preview_tile(tile)
+        self.preview_box.show_all()
+
+    def _render_preview_tile(self, tile):
+        mon = tile["mon"]
+        w, h = tile["size"]
+        root = Gdk.get_default_root_window()
+        pixbuf = None
+        if root is not None:
+            try:
+                pixbuf = Gdk.pixbuf_get_from_window(root, mon.x, mon.y, mon.width, mon.height)
+            except (GLib.Error, TypeError):
+                pixbuf = None
+        if pixbuf is None:
+            blank = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, w, h)
+            blank.fill(0x000000ff)
+            tile["image"].set_from_pixbuf(blank)
+            tile["meta"].set_label("%s · 画面捕获失败" % mon.name)
+            return
+        scaled = pixbuf.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
+        if scaled is not None:
+            tile["image"].set_from_pixbuf(scaled)
+        tile["meta"].set_label("%s · %d×%d · (%d, %d)" % (
+            mon.name, mon.width, mon.height, mon.x, mon.y))
+
+    def _preview_interval(self):
+        active = self.preview_rate.get_active_id()
+        for rid, _label, ms in PREVIEW_RATES:
+            if rid == active:
+                return ms
+        return 500
+
+    def _preview_start(self):
+        if self._preview_sig is not None or not self._preview_live or not self.get_visible():
+            return
+        self._preview_sig = GLib.timeout_add(self._preview_interval(), self._preview_tick)
+        self._preview_tick()
+
+    def _preview_stop(self):
+        if self._preview_sig is not None:
+            GLib.source_remove(self._preview_sig)
+            self._preview_sig = None
+
+    def _preview_tick(self):
+        if not self._preview_live or not self.get_visible():
+            self._preview_sig = None
+            return False
+        self._sync_preview_tiles()
+        return True
+
+    def _on_preview_toggle(self, _switch, state):
+        self._preview_live = state
+        if state:
+            self._preview_start()
+        else:
+            self._preview_stop()
+        self.log("实时画面：%s" % ("开启" if state else "暂停"))
+        return False
+
+    def _on_preview_rate(self, _combo):
+        if self._preview_sig is not None:
+            self._preview_stop()
+            self._preview_start()
+
+    def _on_preview_snap(self, _btn):
+        self._sync_preview_tiles()
+        self.log("已抓取当前各屏幕画面")
+
+    def _on_window_show(self, *_args):
+        self._preview_start()
+
+    def _on_window_hide(self, *_args):
+        self._preview_stop()
+
+    def _on_window_destroy(self, *_args):
+        self._preview_stop()
+
     def _label(self, text):
         lbl = Gtk.Label(label=text, xalign=0)
         lbl.get_style_context().add_class("h2")
@@ -1560,6 +1743,7 @@ class DisplayAssistant(Gtk.ApplicationWindow):
             self._update_mode_combo(layout)
             self._update_res_combo()
             self._render_info()
+            self._sync_preview_tiles()
             self.auto_switch.set_active(autostart_enabled())
             self.header.set_subtitle(self._summary(layout))
             if os.path.exists(DESKTOP_FILE):
